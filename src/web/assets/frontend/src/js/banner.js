@@ -39,7 +39,15 @@ class CookieBanner extends HTMLElement {
 		this.registerElements();
 		this.registerEventListeners();
 
-		const existingCookieConsent = JSON.parse(getCookie("craft-cookie-banner"));
+		// Guard the parse: a legacy/corrupt cookie (e.g. one a stricter browser
+		// stored malformed) must not throw here, or the banner would never render.
+		let existingCookieConsent = null;
+
+		try {
+			existingCookieConsent = JSON.parse(getCookie("craft-cookie-banner"));
+		} catch (error) {
+			existingCookieConsent = null;
+		}
 
 		if (existingCookieConsent) this.consent = existingCookieConsent;
 		if (!existingCookieConsent) this.showBanner();
@@ -66,7 +74,7 @@ class CookieBanner extends HTMLElement {
 		this.hideBanner();
 		this.updateConsentCheckboxes();
 
-		document.cookie = `craft-cookie-banner=${JSON.stringify(this.consent)}; path=/; max-age=31536000; SameSite=Secure`;
+		this.writeConsentCookie();
 
 		const googleConsentV2Object = buildGoogleConsentV2Object(this.consent);
 		gtag("consent", "update", googleConsentV2Object);
@@ -79,7 +87,7 @@ class CookieBanner extends HTMLElement {
 	acceptSelected() {
 		this.hideBanner();
 
-		document.cookie = `craft-cookie-banner=${JSON.stringify(this.consent)}; path=/; max-age=31536000; SameSite=Secure`;
+		this.writeConsentCookie();
 
 		const googleConsentV2Object = buildGoogleConsentV2Object(this.consent);
 		gtag("consent", "update", googleConsentV2Object);
@@ -101,7 +109,7 @@ class CookieBanner extends HTMLElement {
 		this.hideBanner();
 		this.updateConsentCheckboxes();
 
-		document.cookie = `craft-cookie-banner=${JSON.stringify(this.consent)}; path=/; max-age=31536000; SameSite=Secure`;
+		this.writeConsentCookie();
 
 		const googleConsentV2Object = buildGoogleConsentV2Object(this.consent);
 		gtag("consent", "update", googleConsentV2Object);
@@ -109,6 +117,21 @@ class CookieBanner extends HTMLElement {
 
 		this.dispatchConsentUpdate();
 		this.logConsent("Refuse all");
+	}
+
+	writeConsentCookie() {
+		// URL-encode the value so it round-trips with getCookie()'s decodeURIComponent().
+		// Raw JSON.stringify() output contains double-quotes and commas, which are not
+		// valid cookie-octets (RFC 6265 §4.1.1); lenient browsers store it anyway, but
+		// stricter engines reject it, so the consent never persists and the banner returns.
+		const value = encodeURIComponent(JSON.stringify(this.consent));
+
+		// SameSite=Secure was invalid ("Secure" is not a SameSite value). Use a real
+		// SameSite value, and only add the Secure attribute on HTTPS so the cookie is
+		// still stored on plain-HTTP dev environments.
+		const secure = location.protocol === "https:" ? "; Secure" : "";
+
+		document.cookie = `craft-cookie-banner=${value}; path=/; max-age=31536000; SameSite=Lax${secure}`;
 	}
 
 	async logConsent(consentAction) {
